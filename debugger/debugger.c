@@ -492,8 +492,18 @@ char *cli_prompt_callback(EditLine *el)
 	return "~ ";
 }
 
-// Hack to clear line after ^C. el_reset() screws up tty when called from the signal handler.
-void ch_reset(EditLine *el, int mclear);
+/*
+ * Hack to clear line after ^C.
+ * el_reset() screws up tty when called from the signal handler.
+ */
+void ch_reset_safe(EditLine *el, int mclear)
+{
+    if (mclear) {
+        write(STDOUT_FILENO, "\033[H\033[J", 7);
+    }
+
+    el_reset(el);
+}
 
 void signal_callback(int sig)
 {
@@ -511,7 +521,7 @@ void signal_callback(int sig)
             }
             else {
                 printf("\n");
-                ch_reset(el, 0);
+                ch_reset_safe(el, 0);
                 el_set(el, EL_REFRESH);
             }
             break ;
