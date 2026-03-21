@@ -1,4 +1,5 @@
 /intermediates
+/build
 /shoebill
 .DS_Store
 *.xcworkspace
