@@ -289,44 +289,63 @@ const physical_set_ptr physical_set_jump_table[16] = {
 }
 
 
+static inline void pmmu_cache_update_lru(uint8_t *lru, uint32_t way)
+{
+    if (way < 2) {
+        *lru |= 1;
+        if (way == 0) *lru |= 2; else *lru &= ~~2;
+    } else {
+        *lru &= ~~1;
+        if (way == 2) *lru |= 4; else *lru &= ~~4;
+    }
+}
+
+static inline uint32_t pmmu_cache_lru_victim(uint8_t lru)
+{
+    if (!(lru & 1))
+        return (lru & 2) ? 0 : 1;
+    else
+        return (lru & 4) ? 2 : 3;
+}
+
 static _Bool check_pmmu_cache_write(void)
 {
     const _Bool use_srp = (shoe.tc_sre && (shoe.logical_fc >= 5));
-    
-    // logical addr [is]xxxxxxxxxxxx[ps] -> value xxxxxxxxxxxx
     const uint32_t value = (shoe.logical_addr << shoe.tc_is) >> shoe.tc_is_plus_ps;
-    // value xxx[xxxxxxxxx] -> key xxxxxxxxx
-    const uint32_t key = value & (PMMU_CACHE_SIZE - 1); // low PMMU_CACHE_KEY_BITS bits
+    const uint32_t key = value & (PMMU_CACHE_SETS - 1);
+    uint32_t w;
     
-    const pmmu_cache_entry_t entry = shoe.pmmu_cache[use_srp].entry[key];
-    
-    const _Bool is_set = (shoe.pmmu_cache[use_srp].valid_map[key >> 3] >> (key & 7)) & 1;
-    
-    const uint32_t ps_mask = 0xffffffff >> entry.used_bits;
-    const uint32_t v_mask = ~~ps_mask;
-    
-    shoe.physical_addr = ((entry.physical_addr<<8) & v_mask) | (shoe.logical_addr & ps_mask);
-    return is_set && (entry.logical_value == value) && entry.modified && !entry.wp;
+    for (w = 0; w < PMMU_CACHE_WAYS; w++) {
+        const pmmu_cache_entry_t entry = shoe.pmmu_cache[use_srp].entry[key][w];
+        if (entry.valid && entry.logical_value == value) {
+            const uint32_t ps_mask = 0xffffffff >> entry.used_bits;
+            const uint32_t v_mask = ~~ps_mask;
+            shoe.physical_addr = ((entry.physical_addr<<8) & v_mask) | (shoe.logical_addr & ps_mask);
+            pmmu_cache_update_lru(&shoe.pmmu_cache[use_srp].lru[key], w);
+            return entry.modified && !entry.wp;
+        }
+    }
+    return 0;
 }
 
 static _Bool check_pmmu_cache_read(void)
 {
     const _Bool use_srp = (shoe.tc_sre && (shoe.logical_fc >= 5));
-    
-    // logical addr [is]xxxxxxxxxxxx[ps] -> value xxxxxxxxxxxx
     const uint32_t value = (shoe.logical_addr << shoe.tc_is) >> shoe.tc_is_plus_ps;
-    // value xxx[xxxxxxxxx] -> key xxxxxxxxx
-    const uint32_t key = value & (PMMU_CACHE_SIZE - 1); // low PMMU_CACHE_KEY_BITS bits
+    const uint32_t key = value & (PMMU_CACHE_SETS - 1);
+    uint32_t w;
     
-    const pmmu_cache_entry_t entry = shoe.pmmu_cache[use_srp].entry[key];
-    
-    const _Bool is_set = (shoe.pmmu_cache[use_srp].valid_map[key >> 3] >> (key & 7)) & 1;
-    
-    const uint32_t ps_mask = 0xffffffff >> entry.used_bits;
-    const uint32_t v_mask = ~~ps_mask;
-    
-    shoe.physical_addr = ((entry.physical_addr<<8) & v_mask) | (shoe.logical_addr & ps_mask);
-    return is_set && (entry.logical_value == value);
+    for (w = 0; w < PMMU_CACHE_WAYS; w++) {
+        const pmmu_cache_entry_t entry = shoe.pmmu_cache[use_srp].entry[key][w];
+        if (entry.valid && entry.logical_value == value) {
+            const uint32_t ps_mask = 0xffffffff >> entry.used_bits;
+            const uint32_t v_mask = ~~ps_mask;
+            shoe.physical_addr = ((entry.physical_addr<<8) & v_mask) | (shoe.logical_addr & ps_mask);
+            pmmu_cache_update_lru(&shoe.pmmu_cache[use_srp].lru[key], w);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 
@@ -459,21 +478,32 @@ search_done:
     shoe.physical_addr = paddr;
     
     
-    /* --- insert this translation into pmmu_cache --- */
+    /* --- insert this translation into pmmu_cache (4-way set-associative) --- */
     
-    // logical addr [is]xxxxxxxxxxxx[ps] -> value xxxxxxxxxxxx
     const uint32_t value = (shoe.logical_addr << shoe.tc_is) >> shoe.tc_is_plus_ps;
-    // value xxx[xxxxxxxxx] -> key xxxxxxxxx
-    const uint32_t key = value & (PMMU_CACHE_SIZE-1); // low PMMU_CACHE_KEY_BITS bits
+    const uint32_t key = value & (PMMU_CACHE_SETS - 1);
     
-    pmmu_cache_entry_t entry;
-    shoe.pmmu_cache[use_srp].valid_map[key/8] |= (1 << (key & 7));
-    entry.logical_value = value;
-    entry.physical_addr = (desc_page_addr(desc)) >> 8;
-    entry.wp = wp;
-    entry.modified = desc_m(desc, desc_size);
-    entry.used_bits = used_bits;
-    shoe.pmmu_cache[use_srp].entry[key] = entry;
+    pmmu_cache_entry_t new_entry;
+    new_entry.logical_value = value;
+    new_entry.physical_addr = (desc_page_addr(desc)) >> 8;
+    new_entry.wp = wp;
+    new_entry.modified = desc_m(desc, desc_size);
+    new_entry.used_bits = used_bits;
+    new_entry.valid = 1;
+    
+    uint32_t way;
+    int free_way = -1;
+    for (way = 0; way < PMMU_CACHE_WAYS; way++) {
+        if (!shoe.pmmu_cache[use_srp].entry[key][way].valid) {
+            free_way = way;
+            break;
+        }
+    }
+    if (free_way < 0)
+        free_way = pmmu_cache_lru_victim(shoe.pmmu_cache[use_srp].lru[key]);
+    
+    shoe.pmmu_cache[use_srp].entry[key][free_way] = new_entry;
+    pmmu_cache_update_lru(&shoe.pmmu_cache[use_srp].lru[key], free_way);
     
 }
 

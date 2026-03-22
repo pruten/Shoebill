@@ -7,3 +7,5 @@ xcuserdata
 /gui/build
 /debugger/debugger
 /debugger/debugger.dSYM
+/sdl-gui/shoebill
+/sdl-gui/shoebill.dSYM

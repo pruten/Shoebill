@@ -20,6 +20,7 @@
 		AA00000B /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA10000B; };
 		AA00000C /* AppKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA10000C; };
 		AA00000D /* libshoebill_core.a in Frameworks */ = {isa = PBXBuildFile; fileRef = AA10000D; };
+		AA00000E /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA100011; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -39,6 +40,7 @@
 		AA10000E /* Shoebill-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Shoebill-Bridging-Header.h"; sourceTree = "<group>"; };
 		AA10000F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AA100010 /* ShoebillApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ShoebillApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA100011 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +52,7 @@
 				AA00000B /* MetalKit.framework in Frameworks */,
 				AA00000C /* AppKit.framework in Frameworks */,
 				AA00000D /* libshoebill_core.a in Frameworks */,
+				AA00000E /* AudioToolbox.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -95,6 +98,7 @@
 				AA10000B /* MetalKit.framework */,
 				AA10000C /* AppKit.framework */,
 				AA10000D /* libshoebill_core.a */,
+				AA100011 /* AudioToolbox.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";

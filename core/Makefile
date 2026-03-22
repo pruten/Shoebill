@@ -1,13 +1,13 @@
 
 CC = clang
-CFLAGS = -O3 -ggdb -flto -Wno-deprecated-declarations
+CFLAGS = -O3 -ggdb -flto -Wno-deprecated-declarations -mmacosx-version-min=14.0
 # CFLAGS = -O0 -ggdb -Wno-deprecated-declarations
 
 
 DEPS = mc68851.h shoebill.h Makefile macro.pl
 NEED_DECODER = cpu dis
 NEED_PREPROCESSING = adb mc68851 mem via floppy core_api fpu
-NEED_NOTHING = atrap_tab coff exception macii_symbols redblack scsi video filesystem alloc_pool toby_frame_buffer sound ethernet SoftFloat/softfloat
+NEED_NOTHING = atrap_tab coff exception macii_symbols redblack scsi video filesystem alloc_pool toby_frame_buffer sound ethernet SoftFloat/softfloat_compat
 
 # Object files that can be compiled directly from the source
 OBJ_NEED_NOTHING = $(patsubst %,$(TEMP)/%.o,$(NEED_NOTHING))
@@ -37,9 +37,15 @@ TEMP = ../intermediates
 
 all: $(TEMP)/libshoebill_core.a 
 
-$(TEMP)/libshoebill_core.a: $(TEMP) $(DEPS) $(OBJ_x86_64)
+SF3E_LIB = $(TEMP)/libsoftfloat3e.a
+
+$(SF3E_LIB):
+	$(MAKE) -C SoftFloat3e clean all
+	cp SoftFloat3e/libsoftfloat3e.a $(SF3E_LIB)
+
+$(TEMP)/libshoebill_core.a: $(TEMP) $(DEPS) $(OBJ_x86_64) $(SF3E_LIB)
 	libtool -static -v -o $(TEMP)/libshoebill_core.a.x86_64 $(OBJ_x86_64)
-	libtool -static -v -o $(TEMP)/libshoebill_core.a.arm64 $(OBJ_arm64)
+	libtool -static -v -o $(TEMP)/libshoebill_core.a.arm64 $(OBJ_arm64) $(SF3E_LIB)
 	lipo -create -output $(TEMP)/libshoebill_core.a $(TEMP)/libshoebill_core.a.x86_64 $(TEMP)/libshoebill_core.a.arm64
 
 

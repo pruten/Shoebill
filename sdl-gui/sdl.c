@@ -29,8 +29,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <errno.h>
-#include <SDL2/SDL.h>
-#include <SDL2/SDL_opengl.h>
+#include "SDL.h"
 #include "../core/shoebill.h"
 
 static void _print_vers(void)
@@ -168,31 +167,16 @@ static void _init_keyboard_map (void)
     mapkey(SDLK_TAB, 0x30); // tab
 }
 
-static void _display_frame (SDL_Window *win)
+static void _display_frame (SDL_Renderer *renderer, SDL_Texture *texture)
 {
     shoebill_video_frame_info_t frame = shoebill_get_video_frame(9, 0);
     
     shoebill_send_vbl_interrupt(9);
     
-    glDrawBuffer(GL_BACK);
-    glClear(GL_COLOR_BUFFER_BIT);
-    
-    glClearColor(0, 0, 0, 1.0);
-    
-    glViewport(0, 0, frame.width, frame.height);
-    glRasterPos2i(0, frame.height);
-    glPixelStorei(GL_UNPACK_LSB_FIRST, GL_TRUE);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    
-    glPixelZoom(1.0, -1.0);
-    
-    glDrawPixels(frame.width,
-                 frame.height,
-                 GL_RGBA,
-                 GL_UNSIGNED_BYTE,
-                 frame.buf);
-    
-    SDL_GL_SwapWindow(win);
+    SDL_UpdateTexture(texture, NULL, frame.buf, frame.width * 4);
+    SDL_RenderClear(renderer);
+    SDL_RenderCopy(renderer, texture, NULL, NULL);
+    SDL_RenderPresent(renderer);
 }
 
 struct shoe_app_pram_data_t {
@@ -493,7 +477,7 @@ static _Bool _init_pram (void)
         if (f == NULL) {
             printf("Can't open pram_path! [%s] [errno=%s]\n",
                    user_params.pram_path,
-                   sys_errlist[errno]);
+                   strerror(errno));
             return 0;
         }
         rewind(f);
@@ -539,27 +523,18 @@ int main (int argc, char **argv)
                                       SDL_WINDOWPOS_UNDEFINED,
                                       SDL_WINDOWPOS_UNDEFINED,
                                       frame.width, frame.height,
-                                      SDL_WINDOW_OPENGL);
+                                      0);
     
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    SDL_GLContext glctx = SDL_GL_CreateContext(win);
-    
-    glShadeModel(GL_FLAT);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glClearColor(0.5, 0.5, 0.5, 1.0);
-    
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(0, frame.width, 0, frame.height, -1.0, 1.0);
+    SDL_Renderer *renderer = SDL_CreateRenderer(win, -1,
+                                                SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+    SDL_Texture *texture = SDL_CreateTexture(renderer,
+                                             SDL_PIXELFORMAT_ABGR8888,
+                                             SDL_TEXTUREACCESS_STREAMING,
+                                             frame.width, frame.height);
     
     capture_cursor = 1;
     SDL_ShowCursor(0);
     SDL_SetRelativeMouseMode(1);
-    
-    SDL_GL_SetSwapInterval(1);
     
     last_frame_ticks = SDL_GetTicks();
     while (1) {
@@ -568,7 +543,7 @@ int main (int argc, char **argv)
         SDL_Event event;
         
         if ((now - last_frame_ticks) >= frame_ticks) {
-            _display_frame(win);
+            _display_frame(renderer, texture);
             last_frame_ticks = now;
             ticks_to_next_frame = frame_ticks;
         }
@@ -630,6 +605,11 @@ int main (int argc, char **argv)
 quit:
     
     // FIXME: tear down the pram thread and flush pram
+    
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(win);
+    SDL_Quit();
     
     return 0;
 }

@@ -9,7 +9,6 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
     private var currentHeight: Int = 0
 
     var frameProvider: (() -> ShoebillVideoFrame)?
-    var onFrameRendered: (() -> Void)?
 
     init?(mtkView: MTKView) {
         guard let device = mtkView.device ?? MTLCreateSystemDefaultDevice(),
@@ -103,8 +102,6 @@ final class MetalRenderer: NSObject, MTKViewDelegate {
 
         commandBuffer.present(drawable)
         commandBuffer.commit()
-
-        onFrameRendered?()
     }
 
     private func updateTextureIfNeeded(width: Int, height: Int) {

@@ -31,6 +31,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <time.h>
 #include <sys/select.h>
 
 
@@ -297,8 +298,18 @@ void *_ethernet_receiver_thread(void *arg)
                 if (ctx->teardown)
                     goto bail;
                 
-                printf("ethernet: sleeping\n");
-                usleep(50); // FIXME: use a cond variable here
+                pthread_mutex_lock(&ctx->recv_buf_cond_mutex);
+                struct timespec deadline;
+                clock_gettime(CLOCK_REALTIME, &deadline);
+                deadline.tv_nsec += 1000000; /* 1ms timeout */
+                if (deadline.tv_nsec >= 1000000000) {
+                    deadline.tv_nsec -= 1000000000;
+                    deadline.tv_sec++;
+                }
+                pthread_cond_timedwait(&ctx->recv_buf_cond,
+                                       &ctx->recv_buf_cond_mutex,
+                                       &deadline);
+                pthread_mutex_unlock(&ctx->recv_buf_cond_mutex);
                 pthread_mutex_lock(&ctx->lock);
             }
             
@@ -401,17 +412,12 @@ void *_ethernet_sender_thread(void *arg)
     
     // While nubus_ethernet_destroy() hasn't been called
     while (!ctx->teardown) {
-        struct timeval now;
         struct timespec later;
         int ret;
         
-        // Wait on the condition variable, with a timeout of 100ms
-        // slog("ethernet: locking cond mutex...\n");
         pthread_mutex_lock(&ctx->sender_cond_mutex);
-        // slog("ethernet: locked cond mutex...\n");
-        gettimeofday(&now, NULL);
-        later.tv_sec = now.tv_sec;
-        later.tv_nsec = (now.tv_usec * 1000) + (1000000000 / 10);
+        clock_gettime(CLOCK_REALTIME, &later);
+        later.tv_nsec += 100000000; /* 100ms timeout */
         if (later.tv_nsec >= 1000000000) {
             later.tv_nsec -= 1000000000;
             later.tv_sec++;
@@ -475,6 +481,8 @@ void nubus_ethernet_init(void *_ctx, uint8_t slotnum, uint8_t ethernet_addr[6], 
     pthread_mutex_init(&ctx->lock, NULL);
     pthread_cond_init(&ctx->sender_cond, NULL);
     pthread_mutex_init(&ctx->sender_cond_mutex, NULL);
+    pthread_cond_init(&ctx->recv_buf_cond, NULL);
+    pthread_mutex_init(&ctx->recv_buf_cond_mutex, NULL);
     
     pthread_create(&ctx->sender_pid, NULL, _ethernet_sender_thread, ctx);
     pthread_create(&ctx->receiver_pid, NULL, _ethernet_receiver_thread, ctx);
@@ -497,12 +505,15 @@ void nubus_ethernet_destroy_func(uint8_t slotnum)
     shoebill_card_ethernet_t *ctx = (shoebill_card_ethernet_t*)shoe.slots[slotnum].ctx;
     
     ctx->teardown = 1;
+    pthread_cond_signal(&ctx->recv_buf_cond);
     pthread_join(ctx->sender_pid, NULL);
     pthread_join(ctx->receiver_pid, NULL);
     
     pthread_mutex_destroy(&ctx->lock);
     pthread_mutex_destroy(&ctx->sender_cond_mutex);
     pthread_cond_destroy(&ctx->sender_cond);
+    pthread_mutex_destroy(&ctx->recv_buf_cond_mutex);
+    pthread_cond_destroy(&ctx->recv_buf_cond);
 }
 
 uint32_t nubus_ethernet_read_func(const uint32_t rawaddr,
@@ -745,6 +756,9 @@ void nubus_ethernet_write_func(const uint32_t rawaddr,
                     
                     case 3: // bnry (boundary pointer)
                         ctx->bnry = data;
+                        pthread_mutex_lock(&ctx->recv_buf_cond_mutex);
+                        pthread_cond_signal(&ctx->recv_buf_cond);
+                        pthread_mutex_unlock(&ctx->recv_buf_cond_mutex);
                         goto done;
                     
                     case 4: // tpsr (transmit page start address)

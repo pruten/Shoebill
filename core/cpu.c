@@ -3291,19 +3291,16 @@ fail:
 #include "inst_decoder_guts.c"
 
 
-void cpu_step()
+__attribute__((hot)) void cpu_step()
 {
-    // remember the PC and SR (so we can throw exceptions later)
     shoe.orig_pc = shoe.pc;
     shoe.orig_sr = shoe.sr;
     
-    // Fetch the next instruction word
     shoe.op = pccache_nextword(shoe.pc);
     
-    // If the fetch succeeded, execute it
     if slikely(!shoe.abort) {
         shoe.pc += 2;
-        inst_instruction_to_pointer[inst_opcode_map[shoe.op]]();
+        inst_direct_dispatch[shoe.op]();
     }
     
     /* The abort flag indicates that a routine should stop trying to execute the

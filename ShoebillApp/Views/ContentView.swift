@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @Environment(EmulatorViewModel.self) private var viewModel
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         ZStack {
@@ -54,7 +55,7 @@ struct ContentView: View {
             Button("OK") { viewModel.errorMessage = nil }
             Button("Open Settings") {
                 viewModel.errorMessage = nil
-                NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                openSettings()
             }
         } message: {
             if let msg = viewModel.errorMessage {
@@ -85,7 +86,7 @@ struct ContentView: View {
                 .controlSize(.large)
 
                 Button("Open Settings...") {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                    openSettings()
                 }
                 .controlSize(.regular)
             }

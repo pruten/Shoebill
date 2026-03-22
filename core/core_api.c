@@ -90,14 +90,13 @@ void shoebill_stop()
 
 static void _await_interrupt (void)
 {
-    struct timeval now;
-    struct timespec later;
+    struct timespec now, later;
     
     assert(pthread_mutex_lock(&shoe.cpu_stop_mutex) == 0);
     
-    gettimeofday(&now, NULL);
+    clock_gettime(CLOCK_MONOTONIC, &now);
     later.tv_sec = now.tv_sec;
-    later.tv_nsec = (now.tv_usec * 1000) + (1000000000 / 60);
+    later.tv_nsec = now.tv_nsec + (1000000000 / 60);
     if (later.tv_nsec >= 1000000000) {
         later.tv_nsec -= 1000000000;
         later.tv_sec++;
@@ -533,7 +532,7 @@ uint32_t shoebill_install_video_card(shoebill_config_t *config, uint8_t slotnum,
                                      uint16_t width, uint16_t height)
 {
     shoebill_card_video_t *ctx;
-    
+
     if (shoe.slots[slotnum].card_type != card_none) {
         sprintf(config->error_msg, "This slot (%u) already has a card\n", slotnum);
         return 0;
@@ -641,8 +640,7 @@ uint32_t shoebill_initialize(shoebill_config_t *config)
     scsi_device_t disks[8];
     uint8_t *rom_data = NULL, *kernel_data = NULL;
     uint32_t rom_size = 0, kernel_size;
-    
-    
+
     memset(&disks[0], 0, 8 * sizeof(scsi_device_t));
     memset(&shoe, 0, sizeof(global_shoebill_context_t));
     
@@ -995,10 +993,12 @@ void shoebill_send_vbl_interrupt(uint8_t slotnum)
     
     assert((slotnum >= 9) && (slotnum <= 14) && shoe.slots[slotnum].connected);
     
+    pthread_mutex_lock(&shoe.via_cpu_lock);
     if (shoe.slots[slotnum].interrupts_enabled) {
         shoe.via[1].rega_input &= ~b(00111111) & ~~(1 << (slotnum - 9));
         via_raise_interrupt(2, IFR_CA1);
     }
+    pthread_mutex_unlock(&shoe.via_cpu_lock);
 }
 
 void shoebill_validate_or_zap_pram(uint8_t *pram, _Bool forcezap)

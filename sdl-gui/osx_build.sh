@@ -1,22 +1,17 @@
 #!/bin/bash
 
-CC=gcc
+set -e
 
-files=""
-for i in adb fpu mc68851 mem via floppy core_api cpu dis; do
-	perl ../core/macro.pl ../core/$i.c $i.post.c
-	files="$files $i.post.c"
-done
+CC=clang
+SDL2_CFLAGS=$(sdl2-config --cflags)
+SDL2_LIBS=$(sdl2-config --libs)
 
-for i in SoftFloat/softfloat atrap_tab coff exception macii_symbols redblack scsi video filesystem alloc_pool toby_frame_buffer ethernet sound; do
-	files="$files ../core/$i.c"
-done
+if [ ! -f ../intermediates/libshoebill_core.a ]; then
+    echo "Error: core library not built. Run 'make core' from the project root first."
+    exit 1
+fi
 
-$CC -O1 ../core/decoder_gen.c -o decoder_gen
-./decoder_gen inst .
-./decoder_gen dis .
-
-
-cmd="$CC -F/Library/Frameworks -O3 -ggdb -flto $files sdl.c -framework OpenGL -framework SDL2 -o shoebill"
+cmd="$CC -O3 -ggdb -flto $SDL2_CFLAGS sdl.c -L../intermediates -lshoebill_core $SDL2_LIBS -framework AudioToolbox -lpthread -o shoebill"
 echo $cmd
 $cmd
+echo "Build successful: sdl-gui/shoebill"

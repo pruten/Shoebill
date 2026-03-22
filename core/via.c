@@ -25,7 +25,7 @@
 
 #include <stdio.h>
 #include <assert.h>
-#include <sys/time.h>
+#include <time.h>
 #include <pthread.h>
 #include <math.h>
 #include <unistd.h>
@@ -192,12 +192,12 @@ void process_pending_interrupt ()
 
 static long double _now (void)
 {
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    
-    const long double secs = tv.tv_sec;
-    const long double usecs = tv.tv_usec;
-    const long double result = secs + (usecs / 1000000.0);
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+
+    const long double secs = ts.tv_sec;
+    const long double nsecs = ts.tv_nsec;
+    const long double result = secs + (nsecs / 1000000000.0L);
     return result;
 }
 

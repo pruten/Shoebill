@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 
 @Observable
 final class EmulatorViewModel {
@@ -10,8 +11,10 @@ final class EmulatorViewModel {
 
     private var keyboardHandler: KeyboardHandler?
     private let mouseHandler = MouseHandler()
+    private var fallbackVBLTimer: Timer?
 
     var screenSlot: UInt8 = 9
+    var metalRendering = false
 
     func startEmulator() {
         guard !isRunning else { return }
@@ -19,16 +22,17 @@ final class EmulatorViewModel {
 
         let defaults = UserDefaults.standard
         let romPath = defaults.string(forKey: "romPath") ?? ""
-        let kernelPath = defaults.string(forKey: "rootKernelPath") ?? ""
+        let kernelPath = defaults.string(forKey: "rootKernelPath").flatMap { $0.isEmpty ? nil : $0 } ?? "/unix"
         let memSize = defaults.integer(forKey: "memorySize")
-        let verbose = defaults.bool(forKey: "verboseState")
+        let verbose = defaults.object(forKey: "verboseState") != nil ? defaults.bool(forKey: "verboseState") : true
 
         guard !romPath.isEmpty else {
             errorMessage = "ROM path is not set. Open Settings to configure."
             return
         }
-        guard !kernelPath.isEmpty else {
-            errorMessage = "Kernel path is not set. Open Settings to configure."
+
+        guard defaults.string(forKey: "scsiPath0")?.isEmpty == false else {
+            errorMessage = "Boot disk (SCSI 0) is not set. Open Settings to configure."
             return
         }
 
@@ -44,7 +48,7 @@ final class EmulatorViewModel {
         let config = ShoebillBridge.EmulatorConfig(
             romPath: romPath,
             kernelPath: kernelPath,
-            ramSizeMB: UInt32(max(1, min(1024, memSize))),
+            ramSizeMB: UInt32(max(4, min(1024, memSize == 0 ? 16 : memSize))),
             verbose: verbose,
             scsiPaths: scsiPaths,
             screenWidth: screenWidth,
@@ -55,6 +59,7 @@ final class EmulatorViewModel {
         do {
             try bridge.initialize(with: config)
             bridge.start()
+            startVBLTimer()
             isRunning = true
         } catch {
             errorMessage = error.localizedDescription
@@ -64,8 +69,19 @@ final class EmulatorViewModel {
     func stopEmulator() {
         guard isRunning else { return }
         releaseInput()
+        fallbackVBLTimer?.invalidate()
+        fallbackVBLTimer = nil
         bridge.stop()
         isRunning = false
+    }
+
+    private func startVBLTimer() {
+        let slot = screenSlot
+        fallbackVBLTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self, self.isRunning, !self.metalRendering else { return }
+            self.bridge.sendVBLInterrupt(slot: slot)
+        }
+        RunLoop.main.add(fallbackVBLTimer!, forMode: .common)
     }
 
     func captureInput() {

@@ -424,7 +424,7 @@ void init_asc_state(void);
 
 typedef struct {
     uint8_t buf[0x800];
-    uint8_t version; // read-only
+    uint8_t version;
     uint8_t asc_mode;
     uint8_t channel_ctrl;
     uint8_t fifo_ctrl;
@@ -435,7 +435,16 @@ typedef struct {
     
     
     uint16_t left_ptr, right_ptr;
+    
+    uint16_t left_play_ptr, right_play_ptr;
+    void *audio_queue;
+    void *audio_buffers[3];
+    pthread_mutex_t audio_lock;
+    _Bool audio_running;
 } apple_sound_chip_registers_t;
+
+void asc_start_audio(void);
+void asc_stop_audio(void);
 
 
 typedef enum {
@@ -639,8 +648,8 @@ typedef struct {
     _Bool teardown, send_ready;
     
     pthread_t sender_pid, receiver_pid;
-    pthread_mutex_t lock, sender_cond_mutex;
-    pthread_cond_t sender_cond;
+    pthread_mutex_t lock, sender_cond_mutex, recv_buf_cond_mutex;
+    pthread_cond_t sender_cond, recv_buf_cond;
     
     // -- registers --
     
@@ -694,11 +703,11 @@ typedef struct {
 } nubus_card_t;
 
 typedef struct {
-    uint32_t logical_value : 24; // At most the high 24 bits of the logical address
+    uint32_t logical_value : 24;
     uint32_t used_bits : 5;
-    uint32_t wp : 1; // whether the page is write protected
-    uint32_t modified : 1; // whether the page has been modified
-    uint32_t unused1 : 1;
+    uint32_t wp : 1;
+    uint32_t modified : 1;
+    uint32_t valid : 1;
     uint32_t unused2 : 8;
     uint32_t physical_addr : 24;
 } pmmu_cache_entry_t;
@@ -764,12 +773,13 @@ typedef struct {
     uint32_t pccache_logical_page;
     uint8_t *pccache_ptr;
     
-    // -- PMMU caching structures ---
-#define PMMU_CACHE_KEY_BITS 10
-#define PMMU_CACHE_SIZE (1<<PMMU_CACHE_KEY_BITS)
+    // -- PMMU caching structures (4-way set-associative) ---
+#define PMMU_CACHE_KEY_BITS 8
+#define PMMU_CACHE_SETS (1 << PMMU_CACHE_KEY_BITS)
+#define PMMU_CACHE_WAYS 4
     struct {
-        pmmu_cache_entry_t entry[PMMU_CACHE_SIZE];
-        uint8_t valid_map[PMMU_CACHE_SIZE / 8];
+        pmmu_cache_entry_t entry[PMMU_CACHE_SETS][PMMU_CACHE_WAYS];
+        uint8_t lru[PMMU_CACHE_SETS];
     } pmmu_cache[2];
     
     // -- EA state --
