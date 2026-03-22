@@ -1,19 +1,33 @@
 
 CC = clang
 CFLAGS = -O3 -flto -Wno-deprecated-declarations
+NPROC = $(shell sysctl -n hw.ncpu 2>/dev/null || echo 4)
 
-all: shoebill
+all: app
 
-shoebill: make_gui debugger
+# New SwiftUI + Metal GUI (recommended)
+app: core
+	@if command -v xcodebuild >/dev/null 2>&1 && xcodebuild -version >/dev/null 2>&1; then \
+		xcodebuild -project ShoebillApp/ShoebillApp.xcodeproj -scheme ShoebillApp -configuration Release SYMROOT=build/ShoebillApp; \
+	else \
+		ShoebillApp/build.sh; \
+	fi
 
-make_gui: make_core
-	xcodebuild -project gui/Shoebill.xcodeproj SYMROOT=build
+# Legacy Cocoa GUI
+legacy-gui: core
+	xcodebuild -project gui/Shoebill.xcodeproj SYMROOT=build/LegacyGUI
 
-debugger: make_core
+# Core emulator library only
+core:
+	$(MAKE) -C core -j $(NPROC)
+
+# SDL2 cross-platform GUI
+sdl: core
+	cd sdl-gui && ./osx_build.sh
+
+# Debugger
+debugger: core
 	$(MAKE) -C debugger
 
-make_core:
-	$(MAKE) -C core -j 4
-
 clean:
-	rm -rf intermediates gui/build
+	rm -rf intermediates build gui/build

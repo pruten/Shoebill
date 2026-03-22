@@ -1,7 +1,9 @@
 
 CC = clang
-CFLAGS = -O3 -ggdb -flto -Wno-deprecated-declarations
-LFLAGS = -L ../intermediates -lshoebill_core -framework GLUT -framework OpenGL -ledit
+SDL2_CFLAGS = $(shell sdl2-config --cflags)
+SDL2_LIBS = $(shell sdl2-config --libs)
+CFLAGS = -O3 -ggdb -flto $(SDL2_CFLAGS)
+LFLAGS = -L ../intermediates -lshoebill_core $(SDL2_LIBS) -ledit -framework AudioToolbox
 
 all: debugger
 

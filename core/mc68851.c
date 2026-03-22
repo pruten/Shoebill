@@ -81,8 +81,8 @@ void inst_mc68851_pflushr(uint16_t ext){
     verify_supervisor();
     slog("pflushr!");
     // Just nuke the entire cache
-    memset(shoe.pmmu_cache[0].valid_map, 0, PMMU_CACHE_SIZE/8);
-    memset(shoe.pmmu_cache[1].valid_map, 0, PMMU_CACHE_SIZE/8);
+    memset(&shoe.pmmu_cache[0], 0, sizeof(shoe.pmmu_cache[0]));
+    memset(&shoe.pmmu_cache[1], 0, sizeof(shoe.pmmu_cache[1]));
     
     /* Invalidate the pc cache */
     invalidate_pccache();
@@ -91,8 +91,8 @@ void inst_mc68851_pflushr(uint16_t ext){
 void inst_mc68851_pflush(uint16_t ext){
     verify_supervisor();
     slog("pflush!");
-    memset(shoe.pmmu_cache[0].valid_map, 0, PMMU_CACHE_SIZE/8);
-    memset(shoe.pmmu_cache[1].valid_map, 0, PMMU_CACHE_SIZE/8);
+    memset(&shoe.pmmu_cache[0], 0, sizeof(shoe.pmmu_cache[0]));
+    memset(&shoe.pmmu_cache[1], 0, sizeof(shoe.pmmu_cache[1]));
     // slog("%s: Error, not implemented!\n", __func__);
     
     /* Invalidate the pc cache */

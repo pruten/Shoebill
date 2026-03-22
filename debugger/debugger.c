@@ -27,12 +27,17 @@
 #include <string.h>
 #include <stdlib.h>
 #include <assert.h>
-#include <GLUT/glut.h>
+#include "SDL.h"
 #include <pthread.h>
 #include <unistd.h>
 #include <errno.h>
 #include <histedit.h>
 #include "../core/shoebill.h"
+
+static SDL_Window *sdl_window = NULL;
+static SDL_Renderer *sdl_renderer = NULL;
+static SDL_Texture *sdl_texture = NULL;
+static volatile int sdl_video_running = 1;
 
 rb_tree *keymap;
 
@@ -154,13 +159,12 @@ static void dump_proc(uint32_t procnum)
     uint16_t pid;
     uint8_t do_print = 0, cpuflag;
     
-    // Only dump this process state if we're in user mode
     if (sr_s())
         return ;
     
     shoe.suppress_exceptions = 1;
     cpuflag = lget(0x0000012f, 1);
-    set_sr_s(1); // set supervisor mode so we can access the proc structure
+    set_sr_s(1);
     
     u_proc_p = lget(0x1ff01000, 4);
     if (shoe.abort)
@@ -180,8 +184,6 @@ done:
 
     if (do_print) {
         printf("pid = %u, cpuflag=0x%02x\n", pid, cpuflag);
-        // print_pc();
-        // printregs();
     }
 
 }
@@ -191,27 +193,6 @@ void verb_backtrace_handler (const char *line)
     const uint32_t old_abort = shoe.abort;
     shoe.suppress_exceptions = 1;
     shoe.abort = 0;
-    
-    // link
-    //   push a6 to a7
-    //   set a6 = a7
-    //   set a7 = a7 - (some stack space)
-    
-    // jsr
-    //   push return pointer to a7
-    
-    // call
-    //   set a7 = a7 - (some stack space)
-    //   push arguments to a7
-    //   push return pointer to a7
-    //   (jump to function)
-    //   push 
-    
-    // bt algorithm
-    //   set a7 = a6
-    //   pop a7 -> a6
-    //   pop a7 -> return pointer
-    
     
     uint32_t i, j, a7, a6 = shoe.a[6];
     coff_symbol *symb;
@@ -362,14 +343,11 @@ void stepper()
     
     if (shoe.cpu_thread_notifications) {
         
-        // If there's an interrupt pending
         if (shoe.cpu_thread_notifications & 0xff) {
-            // process_pending_interrupt() may clear SHOEBILL_STATE_STOPPED
             process_pending_interrupt();
         }
         
         if (shoe.cpu_thread_notifications & SHOEBILL_STATE_STOPPED) {
-            // I think it's safe to ignore STOP instructions...
         }
     }
     
@@ -406,6 +384,7 @@ void verb_quit_handler (const char *line)
 {
     printf("Quitting\n");
     fflush(stdout);
+    sdl_video_running = 0;
     exit(0);
 }
 
@@ -453,11 +432,9 @@ void execute_verb (const char *line)
     if (sscanf(line, "%127s", verb) != 1)
         return ;
 	
-	// Skip past the verb
 	for (remainder = line; *remainder && !isspace(*remainder); remainder++)
         ;
 	
-	// Skip past the space between the verb and the arguments
 	for (; *remainder && isspace(*remainder); remainder++)
         ;
 
@@ -465,20 +442,17 @@ void execute_verb (const char *line)
     for (i=0; i < (sizeof(verb_handler_table) / sizeof(struct verb_handler_table_t)); i++) {
         const uint32_t i_len = strlen(verb_handler_table[i].name);
         
-        // If it's a perfect match,
         if (strcasecmp(verb, verb_handler_table[i].name)==0) {
             verb_handler_table[i].func(remainder);
             return ;
         }
         
-        // Otherwise, see if it's a partial match
         if ((i_len >= verb_len) && strncasecmp(verb, verb_handler_table[i].name, verb_len)==0) {
             matches++;
             match_i = i;
         }
     }
 
-    // Only execute the verb if it's an unambiguous match (matches == 1)
     if (matches == 1) {
         verb_handler_table[match_i].func(remainder);
         return ;
@@ -491,9 +465,6 @@ char *cli_prompt_callback(EditLine *el)
 {
 	return "~ ";
 }
-
-// Hack to clear line after ^C. el_reset() screws up tty when called from the signal handler.
-void ch_reset(EditLine *el, int mclear);
 
 void signal_callback(int sig)
 {
@@ -511,7 +482,7 @@ void signal_callback(int sig)
             }
             else {
                 printf("\n");
-                ch_reset(el, 0);
+                el_reset(el);
                 el_set(el, EL_REFRESH);
             }
             break ;
@@ -530,7 +501,7 @@ void *ui_thread (void *arg)
 	int num;
 	
 	hist = history_init();
-	history(hist, &histev, H_SETSIZE, 10000); // Remember 10000 previous user inputs
+	history(hist, &histev, H_SETSIZE, 10000);
     
 	el = el_init("Shoebill", stdin, stdout, stderr);
 	dbg_state.el = el;
@@ -555,115 +526,59 @@ void *ui_thread (void *arg)
 	return NULL;
 }
 
-static uint8_t lookup_special(int special)
-{
-    switch (special) {
-        case GLUT_KEY_UP: return 0x3e;
-        case GLUT_KEY_DOWN: return 0x3d;
-        case GLUT_KEY_LEFT: return 0x3b;
-        case GLUT_KEY_RIGHT: return 0x3c;
-        default: return 0xff;
-    }
-}
-
 static uint32_t _get_modifiers (void)
 {
-    int glut_modifiers = glutGetModifiers();
+    SDL_Keymod mod = SDL_GetModState();
     uint32_t result = 0;
     
-    result |= (glut_modifiers & GLUT_ACTIVE_SHIFT) ? (1 << 17) : 0;
-    result |= (glut_modifiers & GLUT_ACTIVE_CTRL) ? (1 << 18) : 0;
-    result |= (glut_modifiers & GLUT_ACTIVE_ALT) ? (1 << 19) : 0;
+    result |= (mod & KMOD_SHIFT) ? (1 << 17) : 0;
+    result |= (mod & KMOD_CTRL) ? (1 << 18) : 0;
+    result |= (mod & KMOD_ALT) ? (1 << 19) : 0;
     
     return result;
 }
 
-void global_mouse_func (int button, int state, int x, int y)
+static void _handle_key_event (SDL_KeyboardEvent *key, int is_down)
 {
-    shoebill_mouse_click(state == GLUT_DOWN);
-    shoebill_mouse_move(x, y);
-}
+    SDL_Keycode sym = key->keysym.sym;
+    uint8_t adb_code = 0xff;
 
-void global_motion_func (int x, int y)
-{
-    shoebill_mouse_click(1);
-    shoebill_mouse_move(x, y);
-}
-
-void global_passive_motion_func (int x, int y)
-{
-    shoebill_mouse_click(0);
-    shoebill_mouse_move(x, y);
-}
-
-void global_keyboard_up_func (unsigned char c, int x, int y)
-{
-    uint16_t value;
-    if (rb_find(keymap, c, &value)) {
-        shoebill_key_modifier((value >> 8) | (_get_modifiers() >> 16));
-        shoebill_key(0, value & 0xff);
+    switch (sym) {
+        case SDLK_UP:    adb_code = 0x3e; break;
+        case SDLK_DOWN:  adb_code = 0x3d; break;
+        case SDLK_LEFT:  adb_code = 0x3b; break;
+        case SDLK_RIGHT: adb_code = 0x3c; break;
+        default: break;
     }
-}
 
-void global_keyboard_down_func (unsigned char c, int x, int y)
-{
-    uint16_t value;
-    if (rb_find(keymap, c, &value)) {
-        shoebill_key_modifier((value >> 8) | (_get_modifiers() >> 16));
-        shoebill_key(1, value & 0xff);
-    }
-}
-
-void global_special_up_func (int special, int x, int y)
-{
-    const uint8_t code = lookup_special(special);
-    if (code != 0xff) {
+    if (adb_code != 0xff) {
         shoebill_key_modifier(_get_modifiers() >> 16);
-        shoebill_key(0, code);
+        shoebill_key(is_down, adb_code);
+        return;
+    }
+
+    if (sym >= 0 && sym < 128) {
+        uint16_t value;
+        if (rb_find(keymap, (uint8_t)sym, &value)) {
+            shoebill_key_modifier((value >> 8) | (_get_modifiers() >> 16));
+            shoebill_key(is_down, value & 0xff);
+        }
     }
 }
 
-void global_special_down_func (int special, int x, int y)
-{
-    const uint8_t code = lookup_special(special);
-    if (code != 0xff) {
-        shoebill_key_modifier(_get_modifiers() >> 16);
-        shoebill_key(1, code);
-    }
-}
-
-void timer_func (int arg)
-{
-    glutTimerFunc(15, timer_func, 0); // 15ms = 66.67hz
-    glutPostRedisplay();
-}
-
-
-void _display_func (void)
+static void _render_frame (void)
 {
     shoebill_video_frame_info_t frame = shoebill_get_video_frame(9, 0);
     
     shoebill_send_vbl_interrupt(9);
     
-    glDrawBuffer(GL_BACK);
-    glClear(GL_COLOR_BUFFER_BIT);
+    if (!frame.buf)
+        return;
     
-    glClearColor(0.0, 0.0, 0.0, 0.0);
-    
-    glViewport(0, 0, frame.width, frame.height);
-    glRasterPos2i(0, frame.height);
-    glPixelStorei(GL_UNPACK_LSB_FIRST, GL_TRUE);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    
-    glPixelZoom(1.0, -1.0);
-    
-    glDrawPixels(frame.width,
-                 frame.height,
-                 GL_RGBA,
-                 GL_UNSIGNED_BYTE,
-                 frame.buf);
-    
-    glutSwapBuffers();
+    SDL_UpdateTexture(sdl_texture, NULL, frame.buf, frame.width * 4);
+    SDL_RenderClear(sdl_renderer);
+    SDL_RenderCopy(sdl_renderer, sdl_texture, NULL, NULL);
+    SDL_RenderPresent(sdl_renderer);
 }
 
 static void _init_keyboard_map (void)
@@ -756,31 +671,7 @@ static void _init_keyboard_map (void)
     mapkeymod('>', 0x2f, modShift);
     mapkeymod('?', 0x2c, modShift);
     
-    // Function keys
-    /*mapkey(NSF1FunctionKey, 0x7a);
-    mapkey(NSF2FunctionKey, 0x78);
-    mapkey(NSF3FunctionKey, 0x63);
-    mapkey(NSF4FunctionKey, 0x76);
-    mapkey(NSF5FunctionKey, 0x60);
-    mapkey(NSF6FunctionKey, 0x61);
-    mapkey(NSF7FunctionKey, 0x62);
-    mapkey(NSF8FunctionKey, 0x64);
-    mapkey(NSF9FunctionKey, 0x65);
-    mapkey(NSF10FunctionKey, 0x6d);
-    mapkey(NSF11FunctionKey, 0x67);
-    mapkey(NSF12FunctionKey, 0x6f);
-    mapkey(NSF13FunctionKey, 0x69);
-    mapkey(NSF14FunctionKey, 0x6b);
-    mapkey(NSF15FunctionKey, 0x71);*/
-    
-    // Arrows
-    /*mapkey(NSUpArrowFunctionKey, 0x3e);
-    mapkey(NSDownArrowFunctionKey, 0x3d);
-    mapkey(NSRightArrowFunctionKey, 0x3c);
-    mapkey(NSLeftArrowFunctionKey, 0x3b);*/
-    
     // Delete
-    //mapkey(NSDeleteFunctionKey, 0x75);
     mapkey(0x08, 0x33);
     mapkey(0x7f, 0x33);
     
@@ -795,40 +686,41 @@ static void _init_keyboard_map (void)
     mapkey('\t', 0x30); // tab
 }
 
-static void _init_glut_video (void)
+static void _init_sdl_video (void)
 {
     shoebill_video_frame_info_t frame = shoebill_get_video_frame(9, 1);
     
-    glutInitWindowSize(frame.width, frame.height);
-    glutCreateWindow("Shoebill");
-    glutDisplayFunc(_display_func);
-    glutIgnoreKeyRepeat(1);
+    sdl_window = SDL_CreateWindow("Shoebill",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+        frame.width, frame.height, 0);
+    if (!sdl_window) {
+        fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+        exit(1);
+    }
     
+    sdl_renderer = SDL_CreateRenderer(sdl_window, -1,
+        SDL_RENDERER_ACCELERATED);
+    if (!sdl_renderer) {
+        fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
+        exit(1);
+    }
     
-    glutKeyboardFunc(global_keyboard_down_func);
-    glutKeyboardUpFunc(global_keyboard_up_func);
-    
-    glutSpecialFunc(global_special_down_func);
-    glutSpecialUpFunc(global_special_up_func);
-    
-    glutMouseFunc(global_mouse_func);
-    glutMotionFunc(global_motion_func);
-    glutPassiveMotionFunc(global_passive_motion_func);
-    
-    glutInitDisplayMode (GLUT_DOUBLE);
-    
-    glShadeModel(GL_FLAT);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glClearColor(0.1, 1.0, 0.1, 1.0);
-    
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    glOrtho(0, frame.width, 0, frame.height, -1.0, 1.0);
-    
-    glViewport(0, 0,  frame.width, frame.height);
-    
+    sdl_texture = SDL_CreateTexture(sdl_renderer,
+        SDL_PIXELFORMAT_RGBA32,
+        SDL_TEXTUREACCESS_STREAMING,
+        frame.width, frame.height);
+    if (!sdl_texture) {
+        fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
+        exit(1);
+    }
+}
+
+static void _sdl_cleanup (void)
+{
+    if (sdl_texture) SDL_DestroyTexture(sdl_texture);
+    if (sdl_renderer) SDL_DestroyRenderer(sdl_renderer);
+    if (sdl_window) SDL_DestroyWindow(sdl_window);
+    SDL_Quit();
 }
 
 int main (int argc, char **argv)
@@ -837,7 +729,7 @@ int main (int argc, char **argv)
     pthread_t pid;
     
     
-    bzero(&config, sizeof(shoebill_config_t));
+    memset(&config, 0, sizeof(shoebill_config_t));
     
     /*
      * A variety of hacky things happen in debug mode.
@@ -853,15 +745,20 @@ int main (int argc, char **argv)
     config.aux_verbose = 0;
     config.ram_size = 16 * 1024 * 1024;
     config.aux_kernel_path = "/unix";
-    config.rom_path = "../../../shoebill_priv/macii.rom";
     
-
-    config.scsi_devices[0].path = "../../../shoebill_priv/root3.img";
-    //config.scsi_devices[1].path = "../priv/marathon.img";
+    const char *rom_path = "../../../shoebill_priv/macii.rom";
+    const char *disk_path = "../../../shoebill_priv/root3.img";
     
-    /*dbg_state.ring_len = 256 * 1024 * 1024;
-    dbg_state.ring = malloc(dbg_state.ring_len);
-    dbg_state.ring_i = 0;*/
+    const char *env_rom = getenv("SHOEBILL_ROM");
+    const char *env_disk = getenv("SHOEBILL_DISK");
+    if (env_rom) rom_path = env_rom;
+    if (env_disk) disk_path = env_disk;
+    
+    if (argc >= 2) rom_path = argv[1];
+    if (argc >= 3) disk_path = argv[2];
+    
+    config.rom_path = rom_path;
+    config.scsi_devices[0].path = disk_path;
     
     shoebill_validate_or_zap_pram(config.pram, 1);
     
@@ -877,27 +774,63 @@ int main (int argc, char **argv)
                                 640, // 1024,
                                 480); // 768,
     
-    // uint8_t ethernet_addr[6] = {0x22, 0x33, 0x55, 0x77, 0xbb, 0xdd};
-    // shoebill_install_ethernet_card(&config, 13, ethernet_addr);
-    
-    // Start the VIA timer thread
     shoebill_start();
     
-    // Create a new thread to drive the CPU & debugger UI
     pthread_create(&pid, NULL, ui_thread, NULL);
     
-    int dummyargc = 1;
-    glutInit(&dummyargc, argv);
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    atexit(_sdl_cleanup);
     
-    // Create/configure the screen
-    _init_glut_video();
+    _init_sdl_video();
     
-    // Set a GLUT timer to update the screen
-    glutTimerFunc(15, timer_func, 0);
+    Uint32 last_frame = SDL_GetTicks();
     
-    glutMainLoop();
+    while (sdl_video_running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            switch (event.type) {
+                case SDL_QUIT:
+                    sdl_video_running = 0;
+                    break;
+                
+                case SDL_KEYDOWN:
+                    if (event.key.repeat)
+                        break;
+                    _handle_key_event(&event.key, 1);
+                    break;
+                
+                case SDL_KEYUP:
+                    _handle_key_event(&event.key, 0);
+                    break;
+                
+                case SDL_MOUSEBUTTONDOWN:
+                    shoebill_mouse_click(1);
+                    shoebill_mouse_move(event.button.x, event.button.y);
+                    break;
+                
+                case SDL_MOUSEBUTTONUP:
+                    shoebill_mouse_click(0);
+                    shoebill_mouse_move(event.button.x, event.button.y);
+                    break;
+                
+                case SDL_MOUSEMOTION:
+                    shoebill_mouse_click(event.motion.state ? 1 : 0);
+                    shoebill_mouse_move(event.motion.x, event.motion.y);
+                    break;
+            }
+        }
+        
+        Uint32 now = SDL_GetTicks();
+        if (now - last_frame >= 15) {
+            _render_frame();
+            last_frame = now;
+        } else {
+            SDL_Delay(1);
+        }
+    }
     
     return 0;
 }
-
-

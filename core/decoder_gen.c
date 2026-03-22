@@ -429,6 +429,18 @@ void write_decoder (const char *prefix, const char *path)
     }
     fprintf(f, "0x%02x\n};\n\n", ctx.inst_map[i]);
 
+    /* --- write opcode -> function_pointer direct dispatch table --- */
+
+    fprintf(f, "%s_func_ptr %s_direct_dispatch[0x10000] = {\n", prefix, prefix);
+    for (i=0; i < 0xffff; i++) {
+        if ((i % 4) == 0)
+            fprintf(f, "\t");
+        fprintf(f, "%s_%s, ", prefix, ctx.inst[ctx.inst_map[i]].name);
+        if (((i + 1) % 4) == 0)
+            fprintf(f, "\n");
+    }
+    fprintf(f, "%s_%s\n};\n\n", prefix, ctx.inst[ctx.inst_map[i]].name);
+
 }
 
 

@@ -1,46 +1,111 @@
-<h1><img align=right src="../../../pruten.github.io/raw/master/web/stork_tiny_head3.jpg"/>Shoebill</h1>
+<h1><img align=right src="https://github.com/pruten/pruten.github.io/raw/master/web/stork_tiny_head3.jpg"/>Shoebill</h1>
 
-A Macintosh II emulator that runs A/UX (and A/UX only). 
+A Macintosh II emulator that runs A/UX (and A/UX only).
 
-Shoebill is an all-new, BSD-licensed Macintosh II emulator designed from the ground up with the singular goal of running A/UX. 
+Shoebill is a BSD-licensed Macintosh II emulator designed from the ground up with the singular goal of running A/UX.
 
 Shoebill requires a Macintosh II, IIx or IIcx ROM, and a disk image with A/UX installed.
 
-[Download the latest release], and then see the [getting started] wiki.  
-Also check out [screenshots].
+See the [getting started] wiki for setup instructions.
 
-__Update (March 29, 2023): About issues/pull requests__
+## What's New (v0.1.0)
 
-__I just wanted to say that I appreciate some folks are still using Shoebill and submitting issues and pull requests. I wish I could continue working on this project, but there's a likely conflict of interest, and so I've mostly avoided pushing changes. I apologize for being unable to address the many, many bugs in this repo. (Also for anyone unaware, [Qemu is now able] now to run A/UX 3.x on its emulated Quadra 800.)__
+This fork modernizes Shoebill for current macOS:
 
-__Update (Sept 13, 2015): [Shoebill 0.0.5 is available]__
+- **Apple Silicon (ARM64) support** — native builds for M1/M2/M3/M4 Macs (universal binary with x86_64)
+- **New SwiftUI + Metal GUI** — modern macOS interface replacing the legacy Objective-C/OpenGL app, with HiDPI/Retina display support
+- **Bug fixes** from community issues:
+  - Fixed `memset()` argument swap in FPU initialization ([#20])
+  - Fixed K&R-style function declaration causing build errors on modern compilers ([#15])
+  - Renamed `HACKY_MATH_X86` to `HACKY_MATH_NATIVE` (the `double` math path works on all architectures)
+- **Build system** updated: dropped i386, targets macOS 14.0+
 
-__This will probably be the last release. I won't be able to work on Shoebill going forward (by contractual obligation), so I wanted to race out one last release. Only an OS X binary is available, sorry, and it's very unpolished. But the SDL GUI should still build on linux/windows.__
+Based on ARM64 build support from [PR #19] by [@calmsacibis995], with bug fixes reported by [@mitchblank].
 
+## Requirements
 
-#### Supports
-* A/UX 1.1.1 through 3.1 (and 3.1.1 a little)
+- macOS 14.0 (Sonoma) or later
+- Xcode 15+ (for building the SwiftUI app) or Command Line Tools (for building the core library)
+- A Macintosh II/IIx/IIcx ROM image
+- An A/UX disk image (1.1.1 through 3.1)
 
-#### Currently Implements
+## Building
+
+### SwiftUI App (recommended, requires Xcode)
+
+```bash
+make app
+```
+
+The built application will be in `build/ShoebillApp/`.
+
+### Core Library Only (Command Line Tools sufficient)
+
+```bash
+make core
+```
+
+Produces `intermediates/libshoebill_core.a` (universal: arm64 + x86_64).
+
+### Legacy Cocoa GUI
+
+```bash
+make legacy-gui
+```
+
+### SDL2 GUI (cross-platform)
+
+```bash
+make sdl        # macOS
+cd sdl-gui && ./lin_build.sh   # Linux
+cd sdl-gui && win_build.bat    # Windows
+```
+
+### Debugger
+
+```bash
+make debugger
+```
+
+## Supports
+
+* A/UX 1.1.1 through 3.1 (and 3.1.1 partially)
+
+## Currently Implements
+
 * 68020 CPU (mostly)
 * 68881 FPU (mostly)
-* 68851 PMMU (just enough to boot A/UX)
-* SCSI
-* ADB
+* 68851 PMMU (enough to boot A/UX)
+* SCSI (NCR 5380)
+* ADB (keyboard/mouse)
 * PRAM
 * Ethernet (via emulated Apple EtherTalk/DP8390 card)
-* A NuBus video card with 24-bit depth. 
+* NuBus video card with 24-bit depth
 
-#### Does not implement (yet)
-* Sound
-* Floppy
+## Not Yet Implemented
+
+* Sound (ASC chip partially implemented)
+* Floppy (IWM)
 * Serial ports
 
-    
-[Download the latest release]:https://github.com/pruten/Shoebill/releases
-[getting started]:https://github.com/pruten/Shoebill/wiki/Getting-Started
-[screenshots]:https://github.com/pruten/Shoebill/wiki/Screenshots
-[Shoebill 0.0.5 is available]:https://github.com/pruten/Shoebill/releases
-[The thread on emaculation.com]:http://www.emaculation.com/forum/viewtopic.php?f=7&t=8288
-[Qemu is now able]:https://virtuallyfun.com/2021/09/02/qemus-macintosh-quadra-in-alpha-usability-runs-a-ux/
+## License
 
+BSD 2-Clause. See [LICENSE](LICENSE).
+
+## Credits
+
+- Original author: [Peter Rutenbar](https://github.com/pruten) ([@pruten])
+- ARM64/Apple Silicon support: [@calmsacibis995] ([PR #19])
+- Bug reports and testing: [@mitchblank] ([#15], [#20])
+
+## See Also
+
+- [QEMU Quadra 800](https://virtuallyfun.com/2021/09/02/qemus-macintosh-quadra-in-alpha-usability-runs-a-ux/) can also run A/UX 3.x
+
+[getting started]:https://github.com/pruten/Shoebill/wiki/Getting-Started
+[#15]:https://github.com/pruten/shoebill/issues/15
+[#20]:https://github.com/pruten/shoebill/issues/20
+[PR #19]:https://github.com/pruten/shoebill/pull/19
+[@pruten]:https://github.com/pruten
+[@calmsacibis995]:https://github.com/calmsacibis995
+[@mitchblank]:https://github.com/mitchblank

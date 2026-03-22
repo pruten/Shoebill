@@ -30,18 +30,153 @@
 
 #include <assert.h>
 #include <string.h>
+#include <pthread.h>
 #include "../core/shoebill.h"
 
-#define r_ptr (0x400 + (asc->right_ptr & 0x3ff)) /* right buf ptr */
-#define l_ptr (asc->left_ptr & 0x3ff) /* left buf ptr */
-#define m_ptr (asc->left_ptr & 0x7ff) /* mono buf ptr */
+#ifdef __APPLE__
+#include <AudioToolbox/AudioToolbox.h>
+#endif
+
+#define r_ptr (0x400 + (asc->right_ptr & 0x3ff))
+#define l_ptr (asc->left_ptr & 0x3ff)
+#define m_ptr (asc->left_ptr & 0x7ff)
+
+#define r_play (0x400 + (asc->right_play_ptr & 0x3ff))
+#define l_play (asc->left_play_ptr & 0x3ff)
+#define m_play (asc->left_play_ptr & 0x7ff)
+
+#ifdef __APPLE__
+static uint32_t asc_sample_rate(apple_sound_chip_registers_t *asc)
+{
+    switch (asc->clock_ctrl) {
+        case 0: return 11127;
+        case 2: return 11025;
+        case 3: return 22050;
+        default: return 22050;
+    }
+}
+
+static uint16_t asc_fifo_available(apple_sound_chip_registers_t *asc, _Bool is_right)
+{
+    uint16_t write_p = is_right ? asc->right_ptr : asc->left_ptr;
+    uint16_t play_p = is_right ? asc->right_play_ptr : asc->left_play_ptr;
+    return (write_p - play_p) & 0x3ff;
+}
+
+static void asc_audio_callback(void *inUserData, AudioQueueRef inAQ, AudioQueueBufferRef inBuffer)
+{
+    apple_sound_chip_registers_t *asc = (apple_sound_chip_registers_t *)inUserData;
+    uint8_t *out = (uint8_t *)inBuffer->mAudioData;
+    uint32_t frames = inBuffer->mAudioDataByteSize / 2;
+    
+    pthread_mutex_lock(&asc->audio_lock);
+    
+    if (asc->asc_mode != 1) {
+        memset(out, 0x80, inBuffer->mAudioDataByteSize);
+        pthread_mutex_unlock(&asc->audio_lock);
+        AudioQueueEnqueueBuffer(inAQ, inBuffer, 0, NULL);
+        return;
+    }
+    
+    _Bool stereo = (asc->channel_ctrl & 2) != 0;
+    
+    for (uint32_t i = 0; i < frames; i++) {
+        uint8_t left_sample = 0x80, right_sample = 0x80;
+        
+        if (stereo) {
+            if (asc_fifo_available(asc, 0) > 0) {
+                left_sample = asc->buf[l_play];
+                asc->left_play_ptr++;
+            }
+            if (asc_fifo_available(asc, 1) > 0) {
+                right_sample = asc->buf[r_play];
+                asc->right_play_ptr++;
+            }
+        } else {
+            if (asc_fifo_available(asc, 0) > 0) {
+                left_sample = asc->buf[m_play];
+                asc->left_play_ptr++;
+            }
+            right_sample = left_sample;
+        }
+        
+        out[i * 2] = left_sample;
+        out[i * 2 + 1] = right_sample;
+    }
+    
+    pthread_mutex_unlock(&asc->audio_lock);
+    AudioQueueEnqueueBuffer(inAQ, inBuffer, 0, NULL);
+}
+#endif
 
 void init_asc_state(void)
 {
     memset(&shoe.asc, 0, sizeof(shoe.asc));
+    shoe.asc.version = 0x00;
+    pthread_mutex_init(&shoe.asc.audio_lock, NULL);
+}
+
+void asc_start_audio(void)
+{
+#ifdef __APPLE__
+    apple_sound_chip_registers_t *asc = &shoe.asc;
     
-    shoe.asc.version = 0x00; // My Mac II's ASC reports 0x00 as its version.
-                             // From the ROM, it looks like other Mac II ASC masks have different version numbers
+    if (asc->audio_running)
+        return;
+    
+    AudioStreamBasicDescription fmt = {0};
+    fmt.mSampleRate = asc_sample_rate(asc);
+    fmt.mFormatID = kAudioFormatLinearPCM;
+    fmt.mFormatFlags = 0;
+    fmt.mBitsPerChannel = 8;
+    fmt.mChannelsPerFrame = 2;
+    fmt.mBytesPerFrame = 2;
+    fmt.mFramesPerPacket = 1;
+    fmt.mBytesPerPacket = 2;
+    
+    AudioQueueRef queue = NULL;
+    OSStatus status = AudioQueueNewOutput(&fmt, asc_audio_callback, asc,
+                                          NULL, NULL, 0, &queue);
+    if (status != 0) {
+        slog("asc: AudioQueueNewOutput failed: %d\n", (int)status);
+        return;
+    }
+    asc->audio_queue = queue;
+    
+    uint32_t buf_size = (uint32_t)(fmt.mSampleRate / 60.0) * fmt.mBytesPerFrame;
+    for (int i = 0; i < 3; i++) {
+        AudioQueueBufferRef buf = NULL;
+        AudioQueueAllocateBuffer(queue, buf_size, &buf);
+        buf->mAudioDataByteSize = buf_size;
+        memset(buf->mAudioData, 0x80, buf_size);
+        asc->audio_buffers[i] = buf;
+        AudioQueueEnqueueBuffer(queue, buf, 0, NULL);
+    }
+    
+    AudioQueueSetParameter(queue, kAudioQueueParam_Volume, 1.0);
+    AudioQueueStart(queue, NULL);
+    asc->audio_running = 1;
+    slog("asc: audio started at %u Hz\n", (uint32_t)fmt.mSampleRate);
+#endif
+}
+
+void asc_stop_audio(void)
+{
+#ifdef __APPLE__
+    apple_sound_chip_registers_t *asc = &shoe.asc;
+    
+    if (!asc->audio_running)
+        return;
+    
+    AudioQueueRef queue = (AudioQueueRef)asc->audio_queue;
+    if (queue) {
+        AudioQueueStop(queue, true);
+        AudioQueueDispose(queue, true);
+    }
+    asc->audio_queue = NULL;
+    asc->audio_running = 0;
+    slog("asc: audio stopped\n");
+#endif
 }
 
 static uint8_t sound_dma_read_byte(uint16_t addr)
@@ -100,57 +235,59 @@ static void sound_dma_write_byte(uint16_t addr, uint8_t data)
 {
     apple_sound_chip_registers_t *asc = &shoe.asc;
     
-    if (addr < 0x800) { // buf_a/b
+    if (addr < 0x800) {
         if (asc->asc_mode == 1) {
-            // PCM mode (FIFO is append-only)
+            pthread_mutex_lock(&asc->audio_lock);
             if (asc->channel_ctrl & 2) {
-                // stereo mode - each channel has its own buffer pointer
                 if (addr < 0x400) {
-                    // left buffer
                     asc->buf[l_ptr] = data;
                     asc->left_ptr++;
                 }
                 else {
-                    // right buffer
                     asc->buf[r_ptr] = data;
                     asc->right_ptr++;
                 }
-                return ;
-                
             }
             else {
-                // Mono mode
                 asc->buf[m_ptr] = data;
                 asc->left_ptr++;
-                return ;
             }
+            pthread_mutex_unlock(&asc->audio_lock);
+            return;
         }
         else {
-            // Off or wavetable mode (FIFO is random access)
             asc->buf[addr] = data;
-            return ;
+            return;
         }
     }
     else {
         switch (addr) {
-            case 0x800: // Version
-                // Version is read-only
+            case 0x800:
                 break;
                 
-            case 0x801: // ASC-mode
-                // ASC version 0x00 preserves the low 2 bits
+            case 0x801: {
+                uint8_t old_mode = asc->asc_mode;
                 asc->asc_mode = data & 0x03;
-                assert(asc->asc_mode != 3); // mode-3 produces noise, but isn't deterministic
+                if (asc->asc_mode == 1 && old_mode != 1)
+                    asc_start_audio();
+                else if (asc->asc_mode != 1 && old_mode == 1)
+                    asc_stop_audio();
                 break;
+            }
                 
             case 0x802: // Channel control
                 // ASC version 0x00 preserves the high bit and low 2 bits
                 asc->channel_ctrl = data & 0x83;
                 break;
                 
-            case 0x803: // FIFO control
-                // ASC version 0x00 preserves the low 2 bits
+            case 0x803:
                 asc->fifo_ctrl = data & 0x83;
+                if (data & 0x80) {
+                    pthread_mutex_lock(&asc->audio_lock);
+                    asc->left_ptr = asc->right_ptr = 0;
+                    asc->left_play_ptr = asc->right_play_ptr = 0;
+                    pthread_mutex_unlock(&asc->audio_lock);
+                }
                 break;
                 
             case 0x804: // FIFO interrupt

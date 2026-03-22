@@ -1,4 +1,5 @@
 /intermediates
+/build
 /shoebill
 .DS_Store
 *.xcworkspace
@@ -6,3 +7,5 @@ xcuserdata
 /gui/build
 /debugger/debugger
 /debugger/debugger.dSYM
+/sdl-gui/shoebill
+/sdl-gui/shoebill.dSYM
